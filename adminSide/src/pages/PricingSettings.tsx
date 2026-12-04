@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, RefreshCw, Plus, Trash2, TrendingUp, Sparkles, Receipt } from 'lucide-react';
+import { Loader2, RefreshCw, Plus, Trash2, TrendingUp, Sparkles, Receipt, Coins } from 'lucide-react';
 import { cachedFetch, invalidateCache } from '../lib/apiCache';
 
 interface RatesData {
@@ -11,6 +11,7 @@ interface RatesData {
   diamond_rate_fg_si: number;
   custom_diamond_rates?: Record<string, number>;
   gemstone_rate: number;
+  silver_coin_rate_10g: number;
   gst_percent: number;
 }
 
@@ -24,6 +25,7 @@ const PricingSettings: React.FC = () => {
     diamond_rate_fg_si: 0,
     custom_diamond_rates: {},
     gemstone_rate: 0,
+    silver_coin_rate_10g: 0,
     gst_percent: 3
   });
 
@@ -49,6 +51,7 @@ const PricingSettings: React.FC = () => {
           diamond_rate_fg_si: data.data.diamond_rate_fg_si || 0,
           custom_diamond_rates: data.data.custom_diamond_rates || {},
           gemstone_rate: data.data.gemstone_rate || 0,
+          silver_coin_rate_10g: data.data.silver_coin_rate_10g || 0,
           gst_percent: data.data.gst_percent !== undefined ? data.data.gst_percent : 3
         });
       }
@@ -111,9 +114,12 @@ const PricingSettings: React.FC = () => {
       if (data.success) {
         invalidateCache('/api/jewellery-pricing');
         invalidateCache('/api/admin/products');
+        invalidateCache('/api/admin/coins');
+        invalidateCache('/api/coins');
+        const coinsCount = data.data?.recalculatedCoinsCount || 0;
         setMessage({
           type: 'success',
-          text: `Rates successfully updated! Recalculated ${data.data.recalculatedCount} products in the database.`
+          text: `Rates successfully updated! Recalculated ${data.data.recalculatedCount} products${coinsCount > 0 ? ` and ${coinsCount} silver coins` : ''} in the database.`
         });
       } else {
         setMessage({
@@ -362,6 +368,71 @@ const PricingSettings: React.FC = () => {
                     <span>Add Purity</span>
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Silver Coins Price Card */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-sm space-y-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-5">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-[#12100e] flex items-center gap-2">
+                  <Coins className="text-slate-500" size={20} />
+                  <span>Silver Coins Price</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  Enter the daily 10 gm silver rate. All Silver Coins (10g, 20g, 50g, etc.) will automatically recalculate by weight.
+                </p>
+              </div>
+              <span className="text-[10px] uppercase tracking-widest font-black px-3 py-1 rounded-full bg-slate-100 text-slate-600">
+                999 Fine Silver
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+              <div className="space-y-2">
+                <label className="text-[10px] uppercase tracking-widest font-black text-slate-400 block">
+                  Silver Coin Rate (₹ / 10 Grams)
+                </label>
+                <div className="relative">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm font-bold">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="e.g. 2050"
+                    value={rates.silver_coin_rate_10g || ''}
+                    onChange={e => handleInputChange('silver_coin_rate_10g', e.target.value)}
+                    className="w-full bg-[#f8f9fa] border border-slate-200 focus:border-[#C5A880] focus:ring-1 focus:ring-[#C5A880]/30 rounded-2xl py-4 pl-8 pr-6 text-sm text-slate-800 font-bold transition-all"
+                  />
+                </div>
+                {rates.silver_coin_rate_10g > 0 && (
+                  <p className="text-[11px] font-semibold text-slate-500 pl-1">
+                    Per Gram Rate: <strong className="text-[#5d463c]">₹{(rates.silver_coin_rate_10g / 10).toLocaleString('en-IN', { maximumFractionDigits: 2 })} / gm</strong>
+                  </p>
+                )}
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-2.5">
+                <div className="text-[10px] uppercase tracking-widest font-black text-slate-400">
+                  Live Weight Breakdown Preview (Excl. GST)
+                </div>
+                {rates.silver_coin_rate_10g > 0 ? (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    {[10, 20, 50].map(w => (
+                      <div key={w} className="bg-white border border-slate-200/70 rounded-xl p-2.5 text-center">
+                        <div className="text-[10px] font-bold text-slate-400">{w} gm</div>
+                        <div className="text-xs font-extrabold text-[#12100e] mt-0.5">
+                          ₹{Math.round((rates.silver_coin_rate_10g / 10) * w).toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400 italic">
+                    Enter 10 gm silver rate to preview calculated coin prices (existing coin prices remain unchanged if left 0).
+                  </p>
+                )}
               </div>
             </div>
           </div>

@@ -107,12 +107,29 @@ const CoinsPage: React.FC = () => {
   };
 
   const [formData, setFormData] = useState(initialFormData);
+  const [dailyRates, setDailyRates] = useState<{ gold_rate_24k: number; silver_coin_rate_10g: number; gst_percent: number }>({
+    gold_rate_24k: 0,
+    silver_coin_rate_10g: 0,
+    gst_percent: 3
+  });
 
   // Real-time price calculation helper for the modal
   const livePricing = useMemo(() => {
-    const basePrice = Math.max(0, Number(formData.price) || 0);
+    const weightGrams = Math.max(0, Number(formData.weight_grams) || 0);
+    let basePrice = Math.max(0, Number(formData.price) || 0);
+    let perGramRate = weightGrams > 0 ? Math.round((basePrice / weightGrams) * 100) / 100 : 0;
+
+    if (formData.coin_type === 'silver' && dailyRates.silver_coin_rate_10g > 0) {
+      perGramRate = Math.round((dailyRates.silver_coin_rate_10g / 10) * 100) / 100;
+      basePrice = Math.round(perGramRate * weightGrams);
+    } else if (formData.coin_type === 'gold' && dailyRates.gold_rate_24k > 0) {
+      perGramRate = Math.round(dailyRates.gold_rate_24k * 100) / 100;
+      basePrice = Math.round(perGramRate * weightGrams);
+    }
+
     const making = Math.max(0, Number(formData.making_charges) || 0);
-    const gstPct = Math.max(0, Number(formData.gst_percent) !== undefined ? Number(formData.gst_percent) : 3);
+    const rawGst = formData.gst_percent !== '' && formData.gst_percent !== undefined ? Number(formData.gst_percent) : 3;
+    const gstPct = Math.max(0, Number.isFinite(rawGst) ? rawGst : 3);
     const discPct = Math.max(0, Math.min(100, Number(formData.discount_percent) || 0));
 
     const subtotal = basePrice + making;
@@ -122,6 +139,8 @@ const CoinsPage: React.FC = () => {
     const finalPrice = Math.max(0, Math.round(grossTotal - discountAmount));
 
     return {
+      per_gram_rate: perGramRate,
+      weight_grams: weightGrams,
       base_price: basePrice,
       making_charges: making,
       subtotal,
@@ -133,9 +152,9 @@ const CoinsPage: React.FC = () => {
       final_price: finalPrice,
       savings: discountAmount
     };
-  }, [formData.price, formData.making_charges, formData.gst_percent, formData.discount_percent]);
+  }, [formData.price, formData.coin_type, formData.weight_grams, formData.making_charges, formData.gst_percent, formData.discount_percent, dailyRates]);
 
-  // Fetch coins
+  // Fetch coins & daily rates
   const fetchCoins = async (forceRefresh = false) => {
     if (coins.length === 0) setLoading(true);
     try {
@@ -150,8 +169,24 @@ const CoinsPage: React.FC = () => {
     }
   };
 
+  const fetchDailyRates = async (forceRefresh = false) => {
+    try {
+      const res = await cachedFetch('/api/jewellery-pricing', { forceRefresh, ttlMs: 60000 });
+      if (res && res.success && res.data) {
+        setDailyRates({
+          gold_rate_24k: Number(res.data.gold_rate_24k) || 0,
+          silver_coin_rate_10g: Number(res.data.silver_coin_rate_10g) || 0,
+          gst_percent: res.data.gst_percent !== undefined ? Number(res.data.gst_percent) : 3
+        });
+      }
+    } catch (error) {
+      console.error('Failed to load daily rates:', error);
+    }
+  };
+
   useEffect(() => {
     fetchCoins();
+    fetchDailyRates();
   }, []);
 
   // Handle Multiple Image Upload
@@ -263,6 +298,7 @@ const CoinsPage: React.FC = () => {
     setUploadProgress('');
     setErrorMessage('');
     setSuccessMessage('');
+    fetchDailyRates(true);
     setIsModalOpen(true);
   };
 
@@ -272,6 +308,7 @@ const CoinsPage: React.FC = () => {
     setUrlInput('');
     setShowUrlInput(false);
     setUploadProgress('');
+    fetchDailyRates(true);
     setFormData({
       title: coin.title || '',
       coin_type: coin.coin_type || 'gold',
@@ -352,12 +389,6 @@ const CoinsPage: React.FC = () => {
       return;
     }
 
-    if (!formData.price || Number(formData.price) <= 0) {
-      setErrorMessage('Please specify a valid base price.');
-      setSaving(false);
-      return;
-    }
-
     if (!formData.weight_grams || Number(formData.weight_grams) <= 0) {
       setErrorMessage('Please enter the coin weight in grams.');
       setSaving(false);
@@ -370,7 +401,7 @@ const CoinsPage: React.FC = () => {
         coin_type: formData.coin_type,
         weight_grams: Number(formData.weight_grams),
         purity: formData.purity.trim(),
-        price: Number(formData.price),
+        price: livePricing.base_price,
         making_charges: Number(formData.making_charges) || 0,
         gst_percent: Number(formData.gst_percent) || 0,
         discount_percent: Number(formData.discount_percent) || 0,
@@ -894,23 +925,7 @@ const CoinsPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-600 mb-1">
-                      Base Price (₹) *
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      required
-                      value={formData.price}
-                      onChange={(e) => setFormData(prev => ({ ...prev, price: e.target.value }))}
-                      placeholder="e.g. 75000"
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-[#5d463c]"
-                    />
-                  </div>
-
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[9px] font-bold uppercase tracking-wider text-slate-600 mb-1">
                       Making Charges (₹)
@@ -965,6 +980,28 @@ const CoinsPage: React.FC = () => {
                     <span>Formula: (Price + Makking + GST) - Discount</span>
                     <span className="text-amber-800 font-serif italic">Live Pricing Preview</span>
                   </div>
+
+                  {formData.coin_type === 'silver' && dailyRates.silver_coin_rate_10g > 0 && (
+                    <div className="text-[11px] bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-slate-700 font-medium">
+                      Silver Rate: <span className="font-bold">{formatCurrency(dailyRates.silver_coin_rate_10g)}</span> / 10g
+                      {' → '}
+                      1g Rate: <span className="font-bold">₹{livePricing.per_gram_rate.toLocaleString('en-IN')}</span>
+                      {' × '}
+                      <span className="font-bold">{livePricing.weight_grams}g</span>
+                      {' = '}
+                      <span className="font-black text-[#5d463c]">{formatCurrency(livePricing.base_price)}</span>
+                    </div>
+                  )}
+
+                  {formData.coin_type === 'gold' && dailyRates.gold_rate_24k > 0 && (
+                    <div className="text-[11px] bg-amber-50/50 border border-amber-200/70 rounded-lg px-3 py-1.5 text-slate-700 font-medium">
+                      Gold 24K Rate: <span className="font-bold">₹{livePricing.per_gram_rate.toLocaleString('en-IN')}</span> / 1g
+                      {' × '}
+                      <span className="font-bold">{livePricing.weight_grams}g</span>
+                      {' = '}
+                      <span className="font-black text-[#5d463c]">{formatCurrency(livePricing.base_price)}</span>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 text-xs">
                     <div>

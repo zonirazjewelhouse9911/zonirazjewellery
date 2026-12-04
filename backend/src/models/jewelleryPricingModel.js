@@ -34,6 +34,10 @@ const jewelleryPricingSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  silver_coin_rate_10g: {
+    type: Number,
+    default: 0
+  },
   gst_percent: {
     type: Number,
     default: 3

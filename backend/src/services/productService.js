@@ -1,7 +1,7 @@
 const Product = require('../models/productModel');
 const Category = require('../models/categoryModel');
 const Coin = require('../models/coinModel');
-const { formatCoinForCatalog } = require('./coinService');
+const { formatCoinForCatalog, getLatestPricingRates } = require('./coinService');
 
 const categoryMap = {
   '1': 'Rings',
@@ -151,8 +151,11 @@ class ProductService {
             coinFilter.coin_type = { $regex: /gold/i };
           }
         }
-        const activeCoins = await Coin.find(coinFilter).sort({ weight_grams: 1, createdAt: -1 }).lean();
-        const formattedCoins = activeCoins.map(formatCoinForCatalog);
+        const [activeCoins, liveRates] = await Promise.all([
+          Coin.find(coinFilter).sort({ weight_grams: 1, createdAt: -1 }).lean(),
+          getLatestPricingRates()
+        ]);
+        const formattedCoins = activeCoins.map(coin => formatCoinForCatalog(coin, liveRates));
         return [...products, ...formattedCoins];
       } catch (coinErr) {
         console.error('Error fetching coins in getAllProducts:', coinErr);
@@ -208,7 +211,8 @@ class ProductService {
           }).lean();
         }
         if (coin) {
-          return formatCoinForCatalog(coin);
+          const liveRates = await getLatestPricingRates();
+          return formatCoinForCatalog(coin, liveRates);
         }
       } catch (coinErr) {
         console.error('Error fetching coin in getProductById:', coinErr);

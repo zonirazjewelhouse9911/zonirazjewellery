@@ -36,6 +36,7 @@ class JewelleryPricingController {
         diamond_rate_fg_si,
         custom_diamond_rates,
         gemstone_rate, 
+        silver_coin_rate_10g,
         gst_percent 
       } = req.body;
       
@@ -56,11 +57,13 @@ class JewelleryPricingController {
         diamond_rate_fg_si,
         custom_diamond_rates,
         gemstone_rate,
+        silver_coin_rate_10g,
         gst_percent
       });
 
-      // 2. Trigger automatic price recalculation of all products
+      // 2. Trigger automatic price recalculation of all products and silver coins
       const updatedProducts = await jewelleryPricingService.recalculateAllProducts();
+      const recalculatedCoinsCount = await jewelleryPricingService.recalculateSilverCoins();
 
       return res.status(200).json({
         success: true,
@@ -68,6 +71,7 @@ class JewelleryPricingController {
         data: {
           rates,
           recalculatedCount: updatedProducts.length,
+          recalculatedCoinsCount,
           updatedProducts
         }
       });

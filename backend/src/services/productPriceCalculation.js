@@ -73,13 +73,18 @@ exports.productPricing = async (req, res) => {
                     price: coin.price,
                     making_charges: coin.making_charges,
                     gst_percent: coin.gst_percent,
-                    discount_percent: coin.discount_percent
+                    discount_percent: coin.discount_percent,
+                    coin_type: coin.coin_type,
+                    weight_grams: coin.weight_grams,
+                    silver_coin_rate_10g: current_price?.silver_coin_rate_10g,
+                    gold_rate_24k: current_price?.gold_rate_24k
                 });
                 return res.status(200).json({
                     success: true,
                     product_id: coin._id,
                     product_title: coin.title,
                     is_coin: true,
+                    per_gram_rate: pricing.per_gram_rate,
                     price: pricing.final_price,
                     base_price: pricing.base_price,
                     base_price_withGST: pricing.gross_total,

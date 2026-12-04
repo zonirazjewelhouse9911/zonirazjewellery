@@ -70,12 +70,20 @@ class CoinController {
   calculatePrice = async (req, res) => {
     try {
       const price = req.body.price !== undefined ? req.body.price : req.query.price;
+      const coin_type = req.body.coin_type !== undefined ? req.body.coin_type : req.query.coin_type;
+      const weight_grams = req.body.weight_grams !== undefined ? req.body.weight_grams : req.query.weight_grams;
+      const silver_coin_rate_10g = req.body.silver_coin_rate_10g !== undefined ? req.body.silver_coin_rate_10g : req.query.silver_coin_rate_10g;
+      const gold_rate_24k = req.body.gold_rate_24k !== undefined ? req.body.gold_rate_24k : req.query.gold_rate_24k;
       const making_charges = req.body.making_charges !== undefined ? req.body.making_charges : (req.query.making_charges || req.query.makking || 0);
       const gst_percent = req.body.gst_percent !== undefined ? req.body.gst_percent : (req.query.gst_percent || req.query.gst || 3);
       const discount_percent = req.body.discount_percent !== undefined ? req.body.discount_percent : (req.query.discount_percent || req.query.discount || 0);
 
-      const pricing = coinService.calculatePrice({
+      const pricing = await coinService.calculatePrice({
         price,
+        coin_type,
+        weight_grams,
+        silver_coin_rate_10g,
+        gold_rate_24k,
         making_charges,
         gst_percent,
         discount_percent
@@ -97,9 +105,9 @@ class CoinController {
    */
   createCoin = async (req, res) => {
     try {
-      const { title, price } = req.body;
-      if (!title || price === undefined) {
-        return res.status(400).json({ success: false, message: 'Title and base price are required.' });
+      const { title } = req.body;
+      if (!title || !String(title).trim()) {
+        return res.status(400).json({ success: false, message: 'Coin title is required.' });
       }
 
       const coin = await coinService.createCoin(req.body);
@@ -112,7 +120,8 @@ class CoinController {
       });
     } catch (error) {
       console.error('Create Coin Error:', error);
-      return res.status(500).json({ success: false, message: 'Failed to create coin', error: error.message });
+      const status = error.statusCode || 500;
+      return res.status(status).json({ success: false, message: error.message || 'Failed to create coin', error: error.message });
     }
   };
 

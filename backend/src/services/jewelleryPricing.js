@@ -1,4 +1,5 @@
 const Product = require("../models/productModel");
+const Coin = require("../models/coinModel");
 const Category = require("../models/categoryModel");
 const JewelleryPricing = require("../models/jewelleryPricingModel");
 const cacheManager = require("../utils/cacheManager");
@@ -56,6 +57,7 @@ class JewelleryPricingService {
         diamond_rate_fg_si: 0,
         custom_diamond_rates: {},
         gemstone_rate: 0,
+        silver_coin_rate_10g: 0,
         gst_percent: 3
       };
       await cacheManager.set("jewellery_rates", defaultRates, 180000);
@@ -67,6 +69,7 @@ class JewelleryPricingService {
     ratesObj.gold_rate_24k = g24 > 0 ? g24 : Math.round(g14 * 24 / 14);
     ratesObj.gold_rate_14k = g14 > 0 ? g14 : Math.round(g24 * 14 / 24);
     ratesObj.custom_diamond_rates = ratesObj.custom_diamond_rates || {};
+    ratesObj.silver_coin_rate_10g = ratesObj.silver_coin_rate_10g || 0;
 
     await cacheManager.set("jewellery_rates", ratesObj, 180000);
     return ratesObj;
@@ -108,6 +111,9 @@ class JewelleryPricingService {
       rates.diamond_rate_fg_si = diamond_rate_fg_si || diamond_rate;
       rates.custom_diamond_rates = customDiamondRates;
       rates.gemstone_rate = Number(rateData.gemstone_rate) || 0;
+      if (rateData.silver_coin_rate_10g !== undefined) {
+        rates.silver_coin_rate_10g = Math.max(0, Number(rateData.silver_coin_rate_10g) || 0);
+      }
       rates.gst_percent = (rateData.gst_percent !== undefined && !isNaN(Number(rateData.gst_percent))) ? Number(rateData.gst_percent) : (rates.gst_percent || 3);
       await rates.save();
     } else {
@@ -121,6 +127,7 @@ class JewelleryPricingService {
         diamond_rate_fg_si: diamond_rate_fg_si || diamond_rate,
         custom_diamond_rates: customDiamondRates,
         gemstone_rate: Number(rateData.gemstone_rate) || 0,
+        silver_coin_rate_10g: Math.max(0, Number(rateData.silver_coin_rate_10g) || 0),
         gst_percent: (rateData.gst_percent !== undefined && !isNaN(Number(rateData.gst_percent))) ? Number(rateData.gst_percent) : 3
       });
       await rates.save();
@@ -128,10 +135,60 @@ class JewelleryPricingService {
     await Promise.all([
       cacheManager.del("jewellery_rates"),
       cacheManager.del("product_base_pricing_all"),
+      cacheManager.del("products"),
+      cacheManager.del("all_coins"),
+      cacheManager.del("coins_catalog"),
+      cacheManager.del("trending_products"),
       cacheManager.del("admin_products_all"),
       cacheManager.del("user_products_all")
     ]);
     return rates;
+  }
+
+  /**
+   * Recalculates base prices of all silver coins from the configured 10g silver coin rate.
+   * Each silver coin's base price = round((silver_coin_rate_10g / 10) * weight_grams).
+   */
+  async recalculateSilverCoins() {
+    const rates = await this.getLatestRates();
+    const rate10g = Number(rates?.silver_coin_rate_10g) || 0;
+    if (rate10g <= 0) {
+      return 0;
+    }
+
+    const perGramRate = rate10g / 10;
+    const silverCoins = await Coin.find({
+      $or: [
+        { coin_type: 'silver' },
+        { title: /silver/i }
+      ]
+    }).lean();
+
+    if (!silverCoins || silverCoins.length === 0) {
+      return 0;
+    }
+
+    const bulkOps = silverCoins.map((coin) => {
+      const weightGrams = Number(coin.weight_grams) || 10;
+      const newBasePrice = Math.round(perGramRate * weightGrams);
+      return {
+        updateOne: {
+          filter: { _id: coin._id },
+          update: { $set: { price: newBasePrice } }
+        }
+      };
+    });
+
+    if (bulkOps.length > 0) {
+      await Coin.bulkWrite(bulkOps);
+      await Promise.all([
+        cacheManager.del("products"),
+        cacheManager.del("all_coins"),
+        cacheManager.del("coins_catalog")
+      ]);
+    }
+
+    return bulkOps.length;
   }
 
   /**
