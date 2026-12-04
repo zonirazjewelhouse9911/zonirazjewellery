@@ -186,9 +186,11 @@ async function generateSitemap() {
     productXml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
     const uniqueProductSlugs = new Set();
     products.forEach(p => {
-      const rawSlug = p.product_slug || p.slug || p._id || p.product_id;
-      if (rawSlug) {
-        const cleanSlug = String(rawSlug).trim();
+      const slugSource = p.product_slug || p.slug;
+      const cleanSlug = slugSource
+        ? String(slugSource).toLowerCase().trim().replace(/[^a-z0-9_-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '')
+        : String(p._id || p.product_id || '').trim();
+      if (cleanSlug) {
         if (!uniqueProductSlugs.has(cleanSlug)) {
           uniqueProductSlugs.add(cleanSlug);
           const lastmod = formatDate(p.modify_date || p.updatedAt || p.create_date || p.createdAt) || today;

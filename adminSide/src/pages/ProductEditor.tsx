@@ -967,9 +967,18 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
       ...safeFormData
     } = formData as any;
 
+    const cleanSlug = (formData.product_slug || formData.product_title || computedProductId)
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
     const payload = {
       ...safeFormData,
       product_id: computedProductId,
+      product_slug: cleanSlug,
+      slug: cleanSlug,
       size_id: cleanSizeId,
       ringsize_id: cleanRingSizeId,
       banglesize_id: cleanBangleSizeId,
@@ -1452,6 +1461,15 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
                   type="text"
                   value={formData.product_slug}
                   onChange={(e) => setFormData({ ...formData, product_slug: e.target.value })}
+                  onBlur={(e) => setFormData({
+                    ...formData,
+                    product_slug: e.target.value
+                      .toLowerCase()
+                      .trim()
+                      .replace(/[^a-z0-9_-]+/g, '-')
+                      .replace(/-+/g, '-')
+                      .replace(/^-+|-+$/g, '')
+                  })}
                   className="w-full bg-slate-50 border border-slate-200 rounded-2xl py-4 px-6 text-[14px] text-[#12100e] focus:ring-1 focus:ring-brand-gold/50 transition-all shadow-inner"
                 />
               </div>

@@ -399,7 +399,8 @@ if ($cleanPath === '' || $cleanPath === 'index.html' || $cleanPath === 'index.ph
 } elseif (strpos($cleanPath, 'product/') === 0) {
     // Product Page
     $productSlug = substr($cleanPath, 8);
-    $cleanProductSlug = trim($productSlug, '/');
+    $cleanProductSlug = trim(urldecode($productSlug), '/');
+    $normalizedProductSlug = trim(preg_replace('/-+/', '-', preg_replace('/[^a-z0-9_-]+/', '-', strtolower($cleanProductSlug))), '-');
 
     // 1. Attempt to load from cached products_seo.json
     $seoFile = __DIR__ . '/products_seo.json';
@@ -415,13 +416,17 @@ if ($cleanPath === '' || $cleanPath === 'index.html' || $cleanPath === 'index.ph
             } elseif (isset($json[strtolower($cleanProductSlug)])) {
                 $pData = $json[strtolower($cleanProductSlug)];
                 $found = true;
+            } elseif ($normalizedProductSlug && isset($json[$normalizedProductSlug])) {
+                $pData = $json[$normalizedProductSlug];
+                $found = true;
             }
         }
     }
 
     // 2. Dynamic backend fallback lookup if not present in products_seo.json
     if (!$found) {
-        $backendUrl = 'https://lightpink-locust-700517.hostingersite.com/api/products/' . urlencode($cleanProductSlug);
+        $lookupSlug = (preg_match('/[\s|]/', $cleanProductSlug) && $normalizedProductSlug) ? $normalizedProductSlug : $cleanProductSlug;
+        $backendUrl = 'https://lightpink-locust-700517.hostingersite.com/api/products/' . rawurlencode($lookupSlug);
         $ctx = stream_context_create([
             'http' => [
                 'timeout' => 1.5,
@@ -433,22 +438,25 @@ if ($cleanPath === '' || $cleanPath === 'index.html' || $cleanPath === 'index.ph
             $apiJson = @json_decode($resp, true);
             if (!empty($apiJson['success']) && !empty($apiJson['data'])) {
                 $rawP = $apiJson['data'];
+                $resolvedSlug = !empty($rawP['product_slug']) ? $rawP['product_slug'] : (!empty($rawP['slug']) ? $rawP['slug'] : ($normalizedProductSlug ?: $cleanProductSlug));
+                $resolvedSlug = trim(preg_replace('/-+/', '-', preg_replace('/[^a-z0-9_-]+/', '-', strtolower($resolvedSlug))), '-');
                 $pName = trim(!empty($rawP['product_title']) ? $rawP['product_title'] : (!empty($rawP['name']) ? $rawP['name'] : ucwords(str_replace('-', ' ', $cleanProductSlug))));
                 $pCat = trim(!empty($rawP['product_category']) ? $rawP['product_category'] : (!empty($rawP['category']) ? $rawP['category'] : 'Fine Jewellery'));
                 $pPrice = (float)(!empty($rawP['price']) ? $rawP['price'] : (!empty($rawP['basePrice']) ? $rawP['basePrice'] : 0));
                 $pData = [
-                    'slug' => $cleanProductSlug,
+                    'slug' => $resolvedSlug,
+                    'product_slug' => $resolvedSlug,
                     'name' => $pName,
                     'category' => $pCat,
                     'subcategory' => !empty($rawP['product_subcategory']) ? $rawP['product_subcategory'] : '',
                     'title' => (stripos($pName, 'zoniraz') !== false) ? $pName : ($pName . ' | ' . $pCat . ' in Alwar | Zoniraz'),
                     'description' => !empty($rawP['description']) ? mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags($rawP['description']))), 0, 155) : ("Buy " . $pName . " online in Alwar at Zoniraz Jewels. Handcrafted in premium quality with exquisite design. Certificate of authenticity included."),
-                    'canonical' => $domain . '/product/' . $cleanProductSlug,
+                    'canonical' => $domain . '/product/' . $resolvedSlug,
                     'image' => !empty($rawP['image']) ? $rawP['image'] : 'https://media.zoniraz.com/uploads/zoniraz_frontend/zoni1.png',
                     'images' => !empty($rawP['images']) ? $rawP['images'] : (!empty($rawP['image']) ? [$rawP['image']] : []),
                     'price' => $pPrice,
                     'originalPrice' => $pPrice,
-                    'sku' => !empty($rawP['product_code']) ? $rawP['product_code'] : (!empty($rawP['product_id']) ? $rawP['product_id'] : $cleanProductSlug),
+                    'sku' => !empty($rawP['product_code']) ? $rawP['product_code'] : (!empty($rawP['product_id']) ? $rawP['product_id'] : $resolvedSlug),
                     'availability' => (isset($rawP['status']) && ($rawP['status'] === '0' || $rawP['status'] === 0)) ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
                     'status' => isset($rawP['status']) ? (string)$rawP['status'] : '1'
                 ];
@@ -458,6 +466,12 @@ if ($cleanPath === '' || $cleanPath === 'index.html' || $cleanPath === 'index.ph
     }
 
     if ($found && is_array($pData)) {
+        // Redirect broken legacy product URLs (spaces, pipes, encoded spaces) cleanly via 301 to canonical slug
+        $canonicalSlug = !empty($pData['slug']) ? $pData['slug'] : $normalizedProductSlug;
+        if ($canonicalSlug && (preg_match('/[\s|]/', $cleanProductSlug) || preg_match('/%20|%7c/i', $productSlug))) {
+            header('Location: ' . $domain . '/product/' . $canonicalSlug, true, 301);
+            exit;
+        }
         $title = $pData['title'];
         $description = $pData['description'];
         $canonical = !empty($pData['canonical']) ? $pData['canonical'] : ($domain . '/product/' . $cleanProductSlug);

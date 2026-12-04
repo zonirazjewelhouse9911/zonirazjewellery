@@ -186,9 +186,19 @@ function extractImages(p) {
   return images;
 }
 
+function sanitizeProductSlug(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 function computeProductMetadata(p) {
-  const slug = (p.product_slug || p.slug || p.coin_slug || p.sku || String(p.product_id || p.id || p._id || '')).trim();
-  if (!slug) return null;
+  const rawSlug = (p.product_slug || p.slug || p.coin_slug || p.sku || String(p.product_id || p.id || p._id || '')).trim();
+  if (!rawSlug) return null;
+  const slug = /[\s|]/.test(rawSlug) ? sanitizeProductSlug(rawSlug) : rawSlug;
 
   const name = (p.product_title || p.name || p.title || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())).trim();
   const category = (p.product_category || p.category || (p.is_coin || p.coin_type ? 'Gold Coins' : 'Fine Jewellery')).trim();

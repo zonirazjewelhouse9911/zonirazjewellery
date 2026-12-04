@@ -85,6 +85,16 @@ function getMetalTypeName(metalType) {
     .join(', ');
 }
 
+function sanitizeSlug(raw, fallbackTitle = '') {
+  const source = (raw && String(raw).trim()) ? String(raw) : String(fallbackTitle || '');
+  return source
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 class ProductService {
   async getAllProducts({ page, limit, category, subcategory, sort = -1, select } = {}) {
     let query = {};
@@ -157,22 +167,28 @@ class ProductService {
       return null;
     }
 
-    const cleanId = id.trim();
+    let cleanId = id.trim();
+    try {
+      cleanId = decodeURIComponent(cleanId).trim();
+    } catch (_) {}
+    const normalizedSlug = sanitizeSlug(cleanId);
     let product = null;
 
     if (cleanId.match(/^[0-9a-fA-F]{24}$/)) {
       product = await Product.findById(cleanId).lean();
     }
     if (!product) {
-      product = await Product.findOne({
-        $or: [
-          { product_id: cleanId },
-          { product_slug: cleanId },
-          { slug: cleanId },
-          { product_slug: cleanId.toLowerCase() },
-          { slug: cleanId.toLowerCase() }
-        ]
-      }).lean();
+      const orClauses = [
+        { product_id: cleanId },
+        { product_slug: cleanId },
+        { slug: cleanId },
+        { product_slug: cleanId.toLowerCase() },
+        { slug: cleanId.toLowerCase() }
+      ];
+      if (normalizedSlug) {
+        orClauses.push({ product_slug: normalizedSlug }, { slug: normalizedSlug });
+      }
+      product = await Product.findOne({ $or: orClauses }).lean();
     }
     if (!product) {
       try {
@@ -215,8 +231,10 @@ class ProductService {
       productData.name = productData.product_title;
     }
 
-    if (productData.product_slug) {
-      productData.slug = productData.product_slug;
+    const cleanProductSlug = sanitizeSlug(productData.product_slug || productData.slug, productData.product_title || productData.product_id);
+    if (cleanProductSlug) {
+      productData.product_slug = cleanProductSlug;
+      productData.slug = cleanProductSlug;
     }
 
     if (productData.category_id) {
@@ -305,8 +323,12 @@ class ProductService {
       updateData.name = updateData.product_title;
     }
 
-    if (updateData.product_slug) {
-      updateData.slug = updateData.product_slug;
+    if (updateData.product_slug || updateData.slug) {
+      const cleanProductSlug = sanitizeSlug(updateData.product_slug || updateData.slug, updateData.product_title || product.product_title);
+      if (cleanProductSlug) {
+        updateData.product_slug = cleanProductSlug;
+        updateData.slug = cleanProductSlug;
+      }
     }
 
     if (updateData.category_id) {

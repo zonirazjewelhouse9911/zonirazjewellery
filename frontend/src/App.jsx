@@ -599,6 +599,33 @@ const STATIC_PAGE_SEO = {
   }
 };
 
+function safeDecodeSlug(str) {
+  const s = String(str || '').split('?')[0].replace(/\/+$/, '').trim();
+  try {
+    return decodeURIComponent(s).trim();
+  } catch {
+    return s;
+  }
+}
+
+function normalizeProductSlug(str) {
+  return safeDecodeSlug(str)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function matchesProductSlugOrId(p, target) {
+  if (!p || !target) return false;
+  const decodedTarget = safeDecodeSlug(target).toLowerCase();
+  const normTarget = normalizeProductSlug(target);
+  const pId = String(p.id || p._id || p.product_id || p.productId || '').toLowerCase();
+  const pSlug = String(p.product_slug || p.slug || '').toLowerCase();
+  const pNormSlug = normalizeProductSlug(p.product_slug || p.slug || '');
+  return pId === decodedTarget || pSlug === decodedTarget || (normTarget && pNormSlug === normTarget);
+}
+
 function getInitialRouteState() {
   if (typeof window === 'undefined') {
     return { view: 'home', productId: null, categoryName: 'Rings', blogSlug: null, helpCategory: 'delivery' };
@@ -609,7 +636,7 @@ function getInitialRouteState() {
 
   if (path.startsWith('/product-') || path.startsWith('/product/')) {
     const rawSlug = path.startsWith('/product-') ? path.replace('/product-', '') : path.replace('/product/', '');
-    const slug = rawSlug.split('?')[0].replace(/\/+$/, '').trim();
+    const slug = safeDecodeSlug(rawSlug);
     if (!slug || slug.toLowerCase().startsWith('getproduct')) {
       return { view: 'not-found', productId: null, categoryName: 'Rings', blogSlug: null, helpCategory: 'delivery' };
     }
@@ -885,7 +912,8 @@ export const formatAppProduct = (p, pricingMap = {}) => {
     solitaires_setting: p.solitaires_setting || p.solitaire_setting || 'Prong Setting',
     product_code: p.product_code,
     gallery: p.gallery,
-    product_slug: p.product_slug || p.slug || ''
+    slug: (p.product_slug || p.slug) ? normalizeProductSlug(p.product_slug || p.slug) : '',
+    product_slug: (p.product_slug || p.slug) ? normalizeProductSlug(p.product_slug || p.slug) : ''
   };
 };
 
@@ -973,15 +1001,13 @@ function AppContent() {
   // Fast single-product lookup on direct URL navigation to /product/:slug
   React.useEffect(() => {
     if (currentView === 'product' && selectedProductId) {
-      const slugOrId = String(selectedProductId).replace(/\/+$/, '').trim();
+      const slugOrId = safeDecodeSlug(selectedProductId);
       const catalog = allProducts.length > 0 ? allProducts : products;
-      const exists = catalog.find(p => 
-        String(p.product_slug || p.slug || '').toLowerCase() === slugOrId.toLowerCase() ||
-        String(p.id || p._id || p.product_id || '').toLowerCase() === slugOrId.toLowerCase()
-      );
-      if (!exists && (!fastProduct || (String(fastProduct.product_slug || fastProduct.slug || '').toLowerCase() !== slugOrId.toLowerCase() && String(fastProduct.id || fastProduct.productId || '').toLowerCase() !== slugOrId.toLowerCase()))) {
+      const exists = catalog.find(p => matchesProductSlugOrId(p, slugOrId));
+      if (!exists && (!fastProduct || !matchesProductSlugOrId(fastProduct, slugOrId))) {
         setIsFastProductLoading(true);
-        fetch(`${API_BASE_URL}/api/products/${encodeURIComponent(slugOrId)}`)
+        const lookupSlug = /[\s|]/.test(slugOrId) ? normalizeProductSlug(slugOrId) : slugOrId;
+        fetch(`${API_BASE_URL}/api/products/${encodeURIComponent(lookupSlug)}`)
           .then(res => res.ok ? res.json() : null)
           .then(json => {
             if (json && json.success && json.data) {
@@ -1100,7 +1126,7 @@ function AppContent() {
 
       if (path.startsWith('/product-') || path.startsWith('/product/')) {
         const rawSlug = path.startsWith('/product-') ? path.replace('/product-', '') : path.replace('/product/', '');
-        const slug = rawSlug.split('?')[0].replace(/\/+$/, '').trim();
+        const slug = safeDecodeSlug(rawSlug);
         // Prevent internal/legacy API endpoints from generating soft-404 product pages
         if (!slug || slug.toLowerCase().startsWith('getproduct')) {
           setSelectedProductId(null);
@@ -1109,10 +1135,7 @@ function AppContent() {
           return;
         }
         const catalog = allProducts.length > 0 ? allProducts : products;
-        const found = catalog.find(p => 
-          String(p.product_slug || p.slug || '').toLowerCase() === decodeURIComponent(slug).toLowerCase() || 
-          String(p.id || p._id || p.product_id || '').toLowerCase() === decodeURIComponent(slug).toLowerCase()
-        );
+        const found = catalog.find(p => matchesProductSlugOrId(p, slug));
         if (found) {
           const correctSlug = found.product_slug || found.slug || found.id || found._id || found.product_id;
           const correctPath = `/product/${correctSlug}`;
@@ -1564,14 +1587,9 @@ function AppContent() {
     return params;
   };
 
-  const cleanSelectedId = String(selectedProductId || '').replace(/\/+$/, '').toLowerCase();
-  const selectedProduct = (allProducts.length > 0 ? allProducts : products).find(p => 
-    String(p.id || p._id || p.product_id).toLowerCase() === cleanSelectedId ||
-    String(p.product_slug || p.slug || '').toLowerCase() === cleanSelectedId
-  ) || (fastProduct && (
-    String(fastProduct.id || fastProduct._id || fastProduct.productId || '').toLowerCase() === cleanSelectedId ||
-    String(fastProduct.product_slug || fastProduct.slug || '').toLowerCase() === cleanSelectedId
-  ) ? fastProduct : null);
+  const cleanSelectedId = safeDecodeSlug(selectedProductId || '');
+  const selectedProduct = (allProducts.length > 0 ? allProducts : products).find(p => matchesProductSlugOrId(p, cleanSelectedId))
+    || (fastProduct && matchesProductSlugOrId(fastProduct, cleanSelectedId) ? fastProduct : null);
 
   React.useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search || '');
