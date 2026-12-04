@@ -358,12 +358,27 @@ class JewelleryPricingService {
     }
 
     // 2. Gold weight adjustment by size (ring size)
-    // Base size is 12. Size increment weight is 0.14g.
+    // Size increment weight is 0.14g (140mg) per size step relative to product's base size.
     const selectedSize = Number(size);
     let goldWeight = product.gold_weight || 0;
     if (!isNaN(selectedSize) && selectedSize > 0) {
-      // Linear formula relative to base size 12
-      goldWeight = goldWeight + (selectedSize - 12) * 0.14;
+      let baseRingSize = 12;
+      const rawRingDefault = (product.ringsize_id && product.ringsize_id !== '0')
+        ? String(product.ringsize_id).trim()
+        : '';
+      const ringDefaultNum = Number(rawRingDefault);
+      if (rawRingDefault && !isNaN(ringDefaultNum) && ringDefaultNum > 0) {
+        baseRingSize = ringDefaultNum;
+      } else if (product.size_id && String(product.size_id).trim() && String(product.size_id).trim() !== '0') {
+        const parsedSizes = String(product.size_id)
+          .split(',')
+          .map(s => Number(s.trim()))
+          .filter(n => !isNaN(n) && n > 0);
+        if (parsedSizes.length > 0 && !parsedSizes.includes(12)) {
+          baseRingSize = parsedSizes[0];
+        }
+      }
+      goldWeight = goldWeight + (selectedSize - baseRingSize) * 0.14;
     }
     // Prevent negative weight
     if (goldWeight < 0) goldWeight = 0;

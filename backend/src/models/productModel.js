@@ -81,6 +81,9 @@ const productSchema = new mongoose.Schema({
   size_id: {
     type: String // Comma-separated sizes (e.g. "1,2,3...")
   },
+  ringsize_id: {
+    type: String
+  },
   banglesize_id: {
     type: String
   },

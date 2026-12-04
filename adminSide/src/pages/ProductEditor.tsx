@@ -254,6 +254,7 @@ interface ProductFormData {
   stock: number;
   gender: string;
   size_id: string;
+  ringsize_id?: string;
   banglesize_id: string;
   chainsize_id?: string;
   karat_id: string;
@@ -351,6 +352,7 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
     stock: 0,
     gender: '2',
     size_id: '',
+    ringsize_id: '12',
     banglesize_id: '2.6',
     chainsize_id: '384',
     karat_id: '',
@@ -536,6 +538,18 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
       custom_solitaire_prices: parsedCustomSolPrices,
       solitaire_setting: product.solitaire_setting || product.solitaires_setting || 'Prong Setting',
       solitaires_setting: product.solitaires_setting || product.solitaire_setting || 'Prong Setting',
+      ringsize_id: (() => {
+        if (product.ringsize_id && product.ringsize_id !== '0') {
+          return String(product.ringsize_id).trim();
+        }
+        const szList = (product.size_id && product.size_id !== '0')
+          ? String(product.size_id).split(',').map((s: string) => s.trim()).filter(Boolean)
+          : [];
+        if (szList.length > 0 && !szList.includes('12')) {
+          return szList[0];
+        }
+        return '12';
+      })(),
       banglesize_id: (product.banglesize_id && product.banglesize_id !== '0') ? String(product.banglesize_id).trim() : '2.6',
       chainsize_id: (product.chainsize_id && product.chainsize_id !== '0') ? String(product.chainsize_id).trim() : '384',
       making_charges: Number(product.making_charges || 0),
@@ -940,6 +954,7 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
     const showSizing = isRing || isBangle || isTennisBracelet || isChain || isMangalsutra;
 
     const cleanSizeId = showSizing ? formData.size_id : '';
+    const cleanRingSizeId = isRing ? (formData.ringsize_id || '12') : '0';
     const cleanBangleSizeId = isBangle ? (formData.banglesize_id || '2.6') : '0';
     const cleanChainSizeId = isChain ? (formData.chainsize_id || '384') : '384';
 
@@ -956,6 +971,7 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
       ...safeFormData,
       product_id: computedProductId,
       size_id: cleanSizeId,
+      ringsize_id: cleanRingSizeId,
       banglesize_id: cleanBangleSizeId,
       chainsize_id: cleanChainSizeId,
       is_set: isJewellerySet,
@@ -3256,6 +3272,10 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
 
               const isAanaCategory = isChain || isMangalsutra || isTennisBracelet;
 
+              const currentDefaultRingSize = (formData.ringsize_id && formData.ringsize_id !== '0')
+                ? formData.ringsize_id
+                : (activeSizes.length > 0 ? (activeSizes.includes('12') ? '12' : activeSizes[0]) : '12');
+
               const currentDefaultBangleSize = (formData.banglesize_id && formData.banglesize_id !== '0')
                 ? formData.banglesize_id
                 : '2.6';
@@ -3263,6 +3283,18 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
               const currentDefaultChainSize = (formData.chainsize_id && formData.chainsize_id !== '0')
                 ? formData.chainsize_id
                 : '384';
+
+              const handleSetDefaultRingSize = (newDefaultSize: string) => {
+                let updatedSizes = [...activeSizes];
+                if (updatedSizes.length > 0 && !updatedSizes.includes(newDefaultSize)) {
+                  updatedSizes.push(newDefaultSize);
+                }
+                setFormData({
+                  ...formData,
+                  ringsize_id: newDefaultSize,
+                  size_id: updatedSizes.join(',')
+                });
+              };
 
               const handleSetDefaultBangleSize = (newDefaultSize: string) => {
                 let updatedSizes = [...activeSizes];
@@ -3290,6 +3322,66 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
 
               return (
                 <div className="space-y-6 pt-10 border-t border-slate-200/80">
+                  {/* Ring Default Size Configuration Banner */}
+                  {isRing && (
+                    <div className="bg-gradient-to-r from-amber-50/80 via-orange-50/40 to-amber-50/80 border border-amber-200/90 rounded-2xl p-5 space-y-4 shadow-sm">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#5d463c] text-[#efe7e5] text-[10px] font-extrabold uppercase tracking-wider">
+                              ★ Base Size
+                            </span>
+                            <h4 className="text-sm font-serif font-bold text-[#12100e]">
+                              Default Ring Size (Pricing & Weight Basis)
+                            </h4>
+                          </div>
+                          <p className="text-xs text-stone-600 leading-relaxed">
+                            The product's base weight (<strong className="text-stone-900 font-semibold">{formData.gold_weight || 0}g</strong>) and base price are calibrated at this default size.
+                            Weights and prices for all other sizes will be automatically calculated relative to this size (±0.140g / 140mg per size step).
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 bg-white/90 p-2 rounded-xl border border-amber-200">
+                          <label className="text-xs font-bold text-stone-700 whitespace-nowrap">Default Size:</label>
+                          <select
+                            value={currentDefaultRingSize}
+                            onChange={(e) => handleSetDefaultRingSize(e.target.value)}
+                            className="px-3 py-1.5 bg-white border border-[#5d463c]/30 rounded-lg text-xs font-bold text-[#5d463c] shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5d463c]"
+                          >
+                            {RING_SIZES.map(sz => (
+                              <option key={sz} value={sz}>
+                                Size {sz} {sz === '12' ? '(Standard)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-amber-200/60">
+                        <span className="text-[11px] font-semibold text-stone-600 mr-1">Quick Select Default:</span>
+                        {['8', '10', '12', '14', '16', '18', '20', '22'].map(sz => {
+                          const isCurrent = currentDefaultRingSize === sz;
+                          return (
+                            <button
+                              key={sz}
+                              type="button"
+                              onClick={() => handleSetDefaultRingSize(sz)}
+                              className={cn(
+                                "px-3 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer flex items-center gap-1.5",
+                                isCurrent
+                                  ? "bg-[#5d463c] text-white shadow-sm ring-2 ring-[#5d463c]/40 font-extrabold"
+                                  : "bg-white/90 border border-stone-300 text-stone-700 hover:border-[#5d463c] hover:bg-white"
+                              )}
+                            >
+                              {isCurrent && <span>★</span>}
+                              <span>Size {sz}</span>
+                              {isCurrent && <span className="text-[9px] opacity-90 font-normal">(Default)</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Bangle Default Size Configuration Banner */}
                   {isBangle && (
                     <div className="bg-gradient-to-r from-amber-50/80 via-orange-50/40 to-amber-50/80 border border-amber-200/90 rounded-2xl p-5 space-y-4 shadow-sm">
@@ -3419,6 +3511,11 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
                       <h3 className="text-lg font-serif font-bold text-[#12100e]">
                         {titleLabel}
                       </h3>
+                      {isRing && (
+                        <p className="text-xs text-stone-500 mt-0.5">
+                          Select which ring sizes customers can choose from. Click a size to toggle whitelist, or click "Make Default" to set this ring's base default size.
+                        </p>
+                      )}
                       {isBangle && (
                         <p className="text-xs text-stone-500 mt-0.5">
                           Select which bangle sizes customers can choose from. Click a size to toggle whitelist, or click the star to make it default.
@@ -3437,7 +3534,7 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 gap-3">
                     {sizesList.map(sz => {
                       const isChecked = activeSizes.includes(sz);
-                      const isDefault = (isBangle && currentDefaultBangleSize === sz) || (isChain && currentDefaultChainSize === sz);
+                      const isDefault = (isRing && currentDefaultRingSize === sz) || (isBangle && currentDefaultBangleSize === sz) || (isChain && currentDefaultChainSize === sz);
                       const displayLabel = isAanaCategory
                         ? `${sz} Aana (${(Number(sz) * 0.0625).toFixed(1).replace(/\.0$/, '')}")`
                         : sz;
@@ -3452,23 +3549,30 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
                                 ? isDefault
                                   ? 'bg-[#5d463c] text-[#efe7e5] border-[#5d463c] shadow-md ring-2 ring-amber-400/80'
                                   : 'bg-[#5d463c] text-[#efe7e5] border-[#5d463c] shadow-md'
-                                : 'bg-slate-50 border border-slate-200 text-[#12100e]/50 hover:border-[#5d463c]/40'
+                                : isDefault
+                                  ? 'bg-amber-50 border border-amber-400 text-[#5d463c] ring-2 ring-amber-400/70'
+                                  : 'bg-slate-50 border border-slate-200 text-[#12100e]/50 hover:border-[#5d463c]/40'
                             )}
                           >
                             <span>{displayLabel}</span>
                             {isDefault && (
-                              <span className="text-[9px] text-amber-300 font-extrabold tracking-wide uppercase mt-0.5 flex items-center gap-0.5">
+                              <span className={cn(
+                                'text-[9px] font-extrabold tracking-wide uppercase mt-0.5 flex items-center gap-0.5',
+                                isChecked ? 'text-amber-300' : 'text-amber-700'
+                              )}>
                                 ★ DEFAULT
                               </span>
                             )}
                           </button>
-                          {((isBangle && !isDefault) || (isChain && !isDefault)) && (
+                          {((isRing && !isDefault) || (isBangle && !isDefault) || (isChain && !isDefault)) && (
                             <button
                               type="button"
                               title={`Set ${sz} as default baseline size`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (isBangle) {
+                                if (isRing) {
+                                  handleSetDefaultRingSize(sz);
+                                } else if (isBangle) {
                                   handleSetDefaultBangleSize(sz);
                                 } else if (isChain) {
                                   handleSetDefaultChainSize(sz);

@@ -311,6 +311,7 @@ exports.productPricing = async (req, res) => {
         let base_gross_weight = Number(product_data.product_weight || product_data.gross_weight || product_data.weight || product_data.gold_weight || 0);
         let base_gold_weight = Number(product_data.gold_weight || product_data.product_weight || product_data.gross_weight || product_data.weight || 0);
         let gross_gold_weight = base_gross_weight;
+        let usedBaseGoldWeightForSize = false;
 
         // Convert size from Aana to Inches (1 Aana = 0.0625 Inch)
         const sizeInInches = size * 0.0625;
@@ -319,11 +320,11 @@ exports.productPricing = async (req, res) => {
             const catStr = (product_data.category || product_data.product_category || product_data.category_id || '').toLowerCase();
             const nameStr = (product_data.product_title || product_data.product_name || product_data.name || '').toLowerCase();
             const isEarring = catStr.includes('earring') || nameStr.includes('earring');
-            const isRing = !isEarring && !catStr.includes('nose') && !nameStr.includes('nose') && (catStr.includes('ring') || nameStr.includes('ring'));
-            const isTennisBracelet = !isEarring && (catStr.includes('bracelet') || nameStr.includes('bracelet'));
+            const isRing = !isEarring && !catStr.includes('nose') && !nameStr.includes('nose') && (catStr.includes('ring') || nameStr.includes('ring') || product_data.category_id === '1');
+            const isTennisBracelet = !isEarring && !isRing && (catStr.includes('bracelet') || nameStr.includes('bracelet'));
             const isBangle = !isEarring && !isRing && !isTennisBracelet && (catStr.includes('bangle') || nameStr.includes('bangle') || product_data.category_id === '5' || product_data.category_id === '4');
 
-            if (catStr === "chains" || catStr === "chain" || nameStr.includes("chain")) {
+            if (catStr === "chains" || catStr === "chain" || (!isRing && nameStr.includes("chain"))) {
                 const rawChainDefault = (product_data.chainsize_id && product_data.chainsize_id !== '0')
                     ? String(product_data.chainsize_id).trim()
                     : '384';
@@ -332,16 +333,19 @@ exports.productPricing = async (req, res) => {
                     ? (chainDefaultNum * 0.0625)
                     : (!isNaN(chainDefaultNum) && chainDefaultNum > 0 ? chainDefaultNum : (product_data.base_length || 24));
                 const weightPerInch = 0.5;
-                gross_gold_weight = base_gold_weight + ((sizeInInches - defaultLengthInches) * weightPerInch);
-            } else if (catStr === "mangalsutra" || catStr === "mangalsutras" || nameStr.includes("mangalsutra")) {
+                gross_gold_weight = Math.max(0, base_gold_weight + ((sizeInInches - defaultLengthInches) * weightPerInch));
+                usedBaseGoldWeightForSize = true;
+            } else if (catStr === "mangalsutra" || catStr === "mangalsutras" || (!isRing && nameStr.includes("mangalsutra"))) {
                 const baseLength = product_data.base_length || 18;
                 const weightPerInch = 0.5;
-                gross_gold_weight = base_gold_weight + ((sizeInInches - baseLength) * weightPerInch);
+                gross_gold_weight = Math.max(0, base_gold_weight + ((sizeInInches - baseLength) * weightPerInch));
+                usedBaseGoldWeightForSize = true;
             } else if (isTennisBracelet) {
                 const baseLength = product_data.base_length || 20;
                 const weightPerInch = base_gold_weight / baseLength;
-                gross_gold_weight = weightPerInch * sizeInInches;
-            } else if (isBangle || catStr.includes("bangle") || nameStr.includes("bangle")) {
+                gross_gold_weight = Math.max(0, weightPerInch * sizeInInches);
+                usedBaseGoldWeightForSize = true;
+            } else if (isBangle || (!isRing && (catStr.includes("bangle") || nameStr.includes("bangle")))) {
                 const parseBangleAana = (sz) => {
                     if (!sz || sz === '0') return 38; // Default 2.6 (2*16 + 6 = 38 aana)
                     const str = String(sz).trim();
@@ -356,10 +360,29 @@ exports.productPricing = async (req, res) => {
                 const baseBangleAana = parseBangleAana(defaultBangleSize);
                 const selectedBangleAana = parseBangleAana(rawSize || size);
                 const weightPerAana = 0.25; // 0.5g per 2 aana
-                gross_gold_weight = base_gold_weight + (selectedBangleAana - baseBangleAana) * weightPerAana;
+                gross_gold_weight = Math.max(0, base_gold_weight + (selectedBangleAana - baseBangleAana) * weightPerAana);
+                usedBaseGoldWeightForSize = true;
             } else if (!isNaN(size) && size > 0) {
+                // Ring size weight rule: +/- 140mg (0.140g) per size step from product's base size
                 const weight_differenceINsize_g = 0.140;
-                gross_gold_weight = size === 12 ? base_gold_weight : base_gold_weight + (size - 12) * weight_differenceINsize_g;
+                let baseRingSize = 12;
+                const rawRingDefault = (product_data.ringsize_id && product_data.ringsize_id !== '0')
+                    ? String(product_data.ringsize_id).trim()
+                    : '';
+                const ringDefaultNum = Number(rawRingDefault);
+                if (rawRingDefault && !isNaN(ringDefaultNum) && ringDefaultNum > 0) {
+                    baseRingSize = ringDefaultNum;
+                } else if (product_data.size_id && String(product_data.size_id).trim() && String(product_data.size_id).trim() !== '0') {
+                    const parsedSizes = String(product_data.size_id)
+                        .split(',')
+                        .map(s => Number(s.trim()))
+                        .filter(n => !isNaN(n) && n > 0);
+                    if (parsedSizes.length > 0 && !parsedSizes.includes(12)) {
+                        baseRingSize = parsedSizes[0];
+                    }
+                }
+                gross_gold_weight = Math.max(0, base_gold_weight + (size - baseRingSize) * weight_differenceINsize_g);
+                usedBaseGoldWeightForSize = true;
             }
         }
 
@@ -427,7 +450,7 @@ exports.productPricing = async (req, res) => {
         const total_non_metal_g = diamond_weight_g + solitaire_weight_g + gemstone_weight_g + color_stone_weight_g;
 
         let net_gold_weight = Math.max(0, gross_gold_weight - total_non_metal_g);
-        if (total_non_metal_g === 0 && base_gross_weight > 0 && base_gold_weight > 0 && base_gold_weight < base_gross_weight) {
+        if (!usedBaseGoldWeightForSize && total_non_metal_g === 0 && base_gross_weight > 0 && base_gold_weight > 0 && base_gold_weight < base_gross_weight) {
             net_gold_weight = Math.max(0, gross_gold_weight - (base_gross_weight - base_gold_weight));
         }
         real_gold_weight = net_gold_weight;

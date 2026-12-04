@@ -222,17 +222,49 @@ export default function ProductDetailPage({ product, products: propProducts = []
     return inch * 16 + aana;
   };
 
+  const defaultRingSize = useMemo(() => {
+    if (!product) return '12';
+    if (product.ringsize_id && String(product.ringsize_id).trim() && String(product.ringsize_id).trim() !== '0') {
+      return String(product.ringsize_id).trim();
+    }
+    if (product.size_id && String(product.size_id).trim() && String(product.size_id).trim() !== '0') {
+      const raw = String(product.size_id).split(',').map(s => s.trim()).filter(Boolean);
+      if (raw.length > 0) {
+        return raw.includes('12') ? '12' : raw[0];
+      }
+    }
+    return '12';
+  }, [product]);
+
   const getProductSizes = () => {
     if (!product) return [];
+    const sortRingSizes = (list) => [...list].sort((a, b) => {
+      const na = Number(a);
+      const nb = Number(b);
+      return (!isNaN(na) && !isNaN(nb)) ? (na - nb) : a.localeCompare(b);
+    });
     if (product.size_id) {
       const raw = product.size_id.split(',').map(s => s.trim()).filter(Boolean);
       if (isBangle) {
         return raw.sort((a, b) => parseBangleAana(a) - parseBangleAana(b));
       }
+      if (isRing) {
+        const list = [...raw];
+        if (product.ringsize_id && String(product.ringsize_id).trim() && String(product.ringsize_id).trim() !== '0') {
+          const defRing = String(product.ringsize_id).trim();
+          if (!list.includes(defRing)) list.push(defRing);
+        }
+        return sortRingSizes(list);
+      }
       return raw;
     }
     if (isRing) {
-      return [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(String);
+      const defaults = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(String);
+      if (product.ringsize_id && String(product.ringsize_id).trim() && String(product.ringsize_id).trim() !== '0') {
+        const defRing = String(product.ringsize_id).trim();
+        if (!defaults.includes(defRing)) defaults.push(defRing);
+      }
+      return sortRingSizes(defaults);
     }
     if (isBangle) {
       return ['2.2', '2.4', '2.6', '2.8', '2.10', '3.0'];
@@ -269,9 +301,7 @@ export default function ProductDetailPage({ product, products: propProducts = []
                 ? product.banglesize_id
                 : (activeSizes.includes('2.6') ? '2.6' : (activeSizes[0] || '2.6')))
             : isRing
-              ? (product?.size_id && String(product.size_id).trim() && product.size_id !== '0'
-                  ? String(product.size_id).split(',')[0].trim()
-                  : (activeSizes[0] || '12'))
+              ? defaultRingSize
               : (product?.size_id && String(product.size_id).trim() && product.size_id !== '0'
                   ? String(product.size_id).split(',')[0].trim()
                   : 'Standard')
@@ -513,8 +543,10 @@ export default function ProductDetailPage({ product, products: propProducts = []
     setSelectedImage(0);
   }, [selectedKarat, selectedColor]);
 
-  // Ensure default size (2.6 for bangles, 384 for chains) is selected when product loads
+  // Ensure default size (2.6 for bangles, 384 for chains, defaultRingSize for rings) is selected when product loads
   useEffect(() => {
+    setIsCustomSizeSelected(false);
+    setCustomSizeInput('');
     if (isBangle) {
       const def = (product?.banglesize_id && product?.banglesize_id !== '0')
         ? product.banglesize_id
@@ -525,8 +557,10 @@ export default function ProductDetailPage({ product, products: propProducts = []
         ? String(product.chainsize_id).trim()
         : (activeSizes.includes('384') ? '384' : (activeSizes[0] || '384'));
       setSelectedSize(def);
+    } else if (isRing) {
+      setSelectedSize(defaultRingSize);
     }
-  }, [product?.product_slug, product?.product_id, product?._id, isBangle, isChain]);
+  }, [product?.product_slug, product?.product_id, product?._id, isBangle, isChain, isRing, defaultRingSize]);
 
   const handleMouseMove = (e) => {
     const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
@@ -654,9 +688,7 @@ export default function ProductDetailPage({ product, products: propProducts = []
                   ? product.banglesize_id
                   : (activeSizes.includes('2.6') ? '2.6' : (activeSizes[0] || '2.6')))
               : isRing
-                ? (product?.size_id && String(product.size_id).trim() && product.size_id !== '0'
-                    ? String(product.size_id).split(',')[0].trim()
-                    : (activeSizes[0] || '12'))
+                ? defaultRingSize
                 : 'Standard';
     const defaultKarat = defaultKaratChoice;
     const defaultColor = availableColors[0]?.id || 'Yellow';
@@ -1013,7 +1045,11 @@ export default function ProductDetailPage({ product, products: propProducts = []
   const handleAddToCart = () => {
     const finalMetal = isCoinProduct ? `${coinPurity} ${coinMetal}` : selectedMetal;
     const finalSize = isCoinProduct ? `${coinWeight}g` : (showSizing ? selectedSize : 'Standard');
-    addToCart(product, 1, finalMetal, finalSize, (isPlainGold || isCoinProduct) ? null : selectedDiamond, {
+    const productWithUpdatedPrice = {
+      ...product,
+      price: pricingDetails?.price || product.price
+    };
+    addToCart(productWithUpdatedPrice, 1, finalMetal, finalSize, (isPlainGold || isCoinProduct) ? null : selectedDiamond, {
       grossWeight: isCoinProduct ? coinWeight : (pricingDetails?.grossWeight || product?.gross_weight || product?.gold_weight || 0),
       goldWeight: isCoinProduct ? (coinMetal === 'Silver' ? 0 : coinWeight) : (pricingDetails?.goldWeight || product?.gold_weight || 0)
     });
@@ -2905,16 +2941,16 @@ export default function ProductDetailPage({ product, products: propProducts = []
 
           let netWeight = isCoinProduct
             ? coinWeight
-            : ((pricingDetails.goldWeight && pricingDetails.goldWeight > 0 && Math.abs(pricingDetails.goldWeight - grossWeight) > 0.001)
+            : (pricingDetails.goldWeight && pricingDetails.goldWeight > 0)
                 ? pricingDetails.goldWeight
                 : (rawNetGold > 0 && Math.abs(rawNetGold - rawGross) > 0.001)
                     ? rawNetGold
-                    : Math.max(0, grossWeight - nonMetalW_g));
+                    : Math.max(0, grossWeight - nonMetalW_g);
 
           if (!isCoinProduct && grossWeight > 0) {
             if (nonMetalW_g > 0 && Math.abs(grossWeight - netWeight) < 0.001) {
               netWeight = Math.max(0, grossWeight - nonMetalW_g);
-            } else if (rawNetGold > 0 && rawGross > 0 && rawGross > rawNetGold && Math.abs(grossWeight - netWeight) < 0.001) {
+            } else if (!pricingDetails.goldWeight && rawNetGold > 0 && rawGross > 0 && rawGross > rawNetGold && Math.abs(grossWeight - netWeight) < 0.001) {
               netWeight = grossWeight - (rawGross - rawNetGold);
             }
           }
@@ -3381,16 +3417,16 @@ export default function ProductDetailPage({ product, products: propProducts = []
 
           let goldW = isCoinProduct
             ? coinWeight
-            : ((pricingDetails.goldWeight && pricingDetails.goldWeight > 0 && Math.abs(pricingDetails.goldWeight - grossW) > 0.001)
+            : (pricingDetails.goldWeight && pricingDetails.goldWeight > 0)
                 ? pricingDetails.goldWeight
                 : (rawNetGoldW > 0 && Math.abs(rawNetGoldW - rawGrossW) > 0.001)
                     ? rawNetGoldW
-                    : (isPlainGold ? (rawNetGoldW > 0 ? rawNetGoldW : grossW) : Math.max(0, grossW - nonMetalW_g2)));
+                    : (isPlainGold ? (rawNetGoldW > 0 ? rawNetGoldW : grossW) : Math.max(0, grossW - nonMetalW_g2));
 
           if (!isCoinProduct && grossW > 0) {
             if (nonMetalW_g2 > 0 && Math.abs(grossW - goldW) < 0.001) {
               goldW = Math.max(0, grossW - nonMetalW_g2);
-            } else if (rawNetGoldW > 0 && rawGrossW > 0 && rawGrossW > rawNetGoldW && Math.abs(grossW - goldW) < 0.001) {
+            } else if (!pricingDetails.goldWeight && rawNetGoldW > 0 && rawGrossW > 0 && rawGrossW > rawNetGoldW && Math.abs(grossW - goldW) < 0.001) {
               goldW = grossW - (rawGrossW - rawNetGoldW);
             }
           }
