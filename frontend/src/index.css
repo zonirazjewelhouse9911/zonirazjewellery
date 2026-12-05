@@ -3000,11 +3000,15 @@ button {
   right: 0;
   height: 25px;
   background: transparent;
+  pointer-events: none;
+}
+
+.nav-item-container.mega-open .mega-dropdown::before {
   pointer-events: auto;
 }
 
-.nav-item-container:hover .mega-dropdown,
-.nav-item-container:focus-within .mega-dropdown {
+.nav-item-container.mega-open .mega-dropdown,
+.nav-item-container:has(> .nav-item-trigger:focus-visible) .mega-dropdown {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;

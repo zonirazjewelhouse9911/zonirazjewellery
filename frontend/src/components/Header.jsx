@@ -341,51 +341,76 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
   const [goldActiveTab, setGoldActiveTab] = useState('menu'); // 'menu' | 'buy' | 'sell' | 'exchange'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [activeDropdown, setActiveDropdown] = useState(null);
+  const [suppressedDropdown, setSuppressedDropdown] = useState(null);
   const [disabledDropdown, setDisabledDropdown] = useState(null);
   const headerRef = useRef(null);
   const [headerHeight, setHeaderHeight] = useState(145);
 
-  // Close pincode dropdown when clicking outside
+  // Close pincode dropdown & mega dropdown on outside click, Escape, or route change
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (pincodeWrapperRef.current && !pincodeWrapperRef.current.contains(event.target)) {
         setIsPincodeOpen(false);
       }
+      if (headerRef.current && !headerRef.current.contains(event.target)) {
+        setActiveDropdown(null);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setActiveDropdown(null);
+        if (document.activeElement instanceof HTMLElement && headerRef.current?.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      }
+    };
+    const handleRouteDismiss = () => {
+      setActiveDropdown(null);
     };
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('popstate', handleRouteDismiss);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('popstate', handleRouteDismiss);
     };
   }, []);
 
-  // Measure header height dynamically
+  // Measure header bottom position dynamically so fixed mega-dropdown aligns flush under header
   useEffect(() => {
     const updateHeight = () => {
       if (headerRef.current) {
-        setHeaderHeight(headerRef.current.getBoundingClientRect().height);
+        setHeaderHeight(Math.max(0, headerRef.current.getBoundingClientRect().bottom));
       }
     };
     updateHeight();
     window.addEventListener('resize', updateHeight);
-    window.addEventListener('scroll', updateHeight);
+    window.addEventListener('scroll', updateHeight, { passive: true });
     return () => {
       window.removeEventListener('resize', updateHeight);
       window.removeEventListener('scroll', updateHeight);
     };
   }, []);
 
-  const handleDropdownLinkClick = (categorySlug) => {
+  const dismissMegaDropdown = (categorySlug, event) => {
+    if (event?.currentTarget instanceof HTMLElement) {
+      event.currentTarget.blur();
+    } else if (document.activeElement instanceof HTMLElement && headerRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    setActiveDropdown(null);
+    setSuppressedDropdown(categorySlug);
     setDisabledDropdown(categorySlug);
-    setTimeout(() => {
-      setDisabledDropdown(null);
-    }, 600);
   };
 
-  const handleCategoryTriggerClick = (categorySlug) => {
-    setDisabledDropdown(categorySlug);
-    setTimeout(() => {
-      setDisabledDropdown(null);
-    }, 400);
+  const handleDropdownLinkClick = (categorySlug, event) => {
+    dismissMegaDropdown(categorySlug, event);
+  };
+
+  const handleCategoryTriggerClick = (categorySlug, event) => {
+    dismissMegaDropdown(categorySlug, event);
   };
 
   const [categories, setCategories] = useState([]);
@@ -432,8 +457,22 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
       } else {
         setScrolled(false);
       }
+
+      // Close open mega-dropdown on scroll if cursor is not hovering it or header moved up
+      setActiveDropdown(prev => {
+        if (!prev) return null;
+        const headerRect = headerRef.current?.getBoundingClientRect();
+        if (headerRect && headerRect.bottom <= 40) {
+          return null;
+        }
+        const openEl = headerRef.current?.querySelector('.nav-item-container.mega-open');
+        if (!openEl || !openEl.matches(':hover')) {
+          return null;
+        }
+        return prev;
+      });
     };
-    window.addEventListener('scroll', handleScroll);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
@@ -807,6 +846,8 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                 className="nav-item-trigger gold-mine-nav-badge"
                 onClick={(e) => {
                   e.preventDefault();
+                  e.currentTarget.blur();
+                  setActiveDropdown(null);
                   if (!user) {
                     setShowAuthModal(true);
                   } else {
@@ -826,6 +867,8 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                 style={{ color: '#c5a880', fontWeight: '800' }}
                 onClick={(e) => {
                   e.preventDefault();
+                  e.currentTarget.blur();
+                  setActiveDropdown(null);
                   window.history.pushState(null, '', '/loose-stones');
                   window.dispatchEvent(new PopStateEvent('popstate'));
                 }}
@@ -878,7 +921,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                 return (
                   <div
                     key={idx}
-                    className="nav-item-container"
+                    className={`nav-item-container ${activeDropdown === categorySlug && disabledDropdown !== categorySlug ? 'mega-open' : ''}`}
                     onMouseEnter={() => {
                       setLoadedBanners(prev => {
                         if (prev.has(categorySlug)) return prev;
@@ -886,12 +929,30 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                         next.add(categorySlug);
                         return next;
                       });
+                      if (suppressedDropdown !== categorySlug) {
+                        setDisabledDropdown(null);
+                        setActiveDropdown(categorySlug);
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      setActiveDropdown(prev => (prev === categorySlug ? null : prev));
+                      setSuppressedDropdown(prev => (prev === categorySlug ? null : prev));
+                      setDisabledDropdown(prev => (prev === categorySlug ? null : prev));
                     }}
                   >
-                    <a href={`/${categorySlug}`} className="nav-item-trigger" onClick={(e) => { e.preventDefault(); window.history.pushState(null, '', `/${categorySlug}`); window.dispatchEvent(new PopStateEvent('popstate')); }}>
+                    <a
+                      href={`/${categorySlug}`}
+                      className="nav-item-trigger"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleCategoryTriggerClick(categorySlug, e);
+                        window.history.pushState(null, '', `/${categorySlug}`);
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }}
+                    >
                       {displayName}
                     </a>
-                    <div className={`mega-dropdown ${disabledDropdown === categorySlug ? 'force-hide' : ''}`} style={{ top: `${headerHeight - 2}px` }}>
+                    <div className={`mega-dropdown ${disabledDropdown === categorySlug ? 'force-hide' : ''}`} style={{ top: `${Math.max(0, headerHeight - 2)}px` }}>
                       <div className="mega-dropdown-inner">
                         {/* Column 1: Subcategories */}
                         <div className="mega-column">
@@ -900,7 +961,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                             <li>
                               <a
                                 href={`/${categorySlug}`}
-                                onClick={() => handleDropdownLinkClick(categorySlug)}
+                                onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                               >
                                 All {displayName}
                               </a>
@@ -912,7 +973,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                                   <a
                                     href={`/${categorySlug}?subcategory=${subSlug}`}
                                     rel="nofollow"
-                                    onClick={() => handleDropdownLinkClick(categorySlug)}
+                                    onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                                   >
                                     {sub}
                                   </a>
@@ -931,7 +992,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               <a
                                 href={`/${categorySlug}?maxPrice=10000`}
                                 rel="nofollow"
-                                onClick={() => handleDropdownLinkClick(categorySlug)}
+                                onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                               >
                                 Under ₹ 10k
                               </a>
@@ -940,7 +1001,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               <a
                                 href={`/${categorySlug}?minPrice=10000&maxPrice=20000`}
                                 rel="nofollow"
-                                onClick={() => handleDropdownLinkClick(categorySlug)}
+                                onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                               >
                                 ₹ 10k - ₹ 20k
                               </a>
@@ -949,7 +1010,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               <a
                                 href={`/${categorySlug}?minPrice=20000&maxPrice=30000`}
                                 rel="nofollow"
-                                onClick={() => handleDropdownLinkClick(categorySlug)}
+                                onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                               >
                                 ₹ 20k - ₹ 30k
                               </a>
@@ -958,7 +1019,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               <a
                                 href={`/${categorySlug}?minPrice=30000&maxPrice=50000`}
                                 rel="nofollow"
-                                onClick={() => handleDropdownLinkClick(categorySlug)}
+                                onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                               >
                                 ₹ 30k - ₹ 50k
                               </a>
@@ -967,7 +1028,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               <a
                                 href={`/${categorySlug}?minPrice=50000`}
                                 rel="nofollow"
-                                onClick={() => handleDropdownLinkClick(categorySlug)}
+                                onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                               >
                                 ₹ 50k & Above
                               </a>
@@ -995,7 +1056,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               rel="nofollow"
                               className="footer-pill-btn"
                               style={{ paddingRight: '20px', borderRight: '1.5px solid #d4c5bd', textDecoration: 'none', color: '#8c7365' }}
-                              onClick={() => handleDropdownLinkClick(categorySlug)}
+                              onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                             >
                               For Women
                             </a>
@@ -1004,7 +1065,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               rel="nofollow"
                               className="footer-pill-btn"
                               style={{ paddingLeft: '20px', paddingRight: '20px', borderRight: '1.5px solid #d4c5bd', textDecoration: 'none', color: '#8c7365' }}
-                              onClick={() => handleDropdownLinkClick(categorySlug)}
+                              onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                             >
                               For Men
                             </a>
@@ -1013,7 +1074,7 @@ export default function Header({ wishlist = {}, setWishlist, cart = {}, setCart,
                               rel="nofollow"
                               className="footer-pill-btn"
                               style={{ paddingLeft: '20px', textDecoration: 'none', color: '#8c7365' }}
-                              onClick={() => handleDropdownLinkClick(categorySlug)}
+                              onClick={(e) => handleDropdownLinkClick(categorySlug, e)}
                             >
                               For Kids
                             </a>
