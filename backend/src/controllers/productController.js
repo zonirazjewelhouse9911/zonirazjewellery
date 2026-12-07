@@ -1,7 +1,7 @@
 const productService = require('../services/productService');
 const cloudinary = require('../config/cloudinary');
 const fs = require('fs');
-const { generateSitemap } = require('../utils/sitemapGenerator');
+const { scheduleSitemapUpdate } = require('../utils/sitemapGenerator');
 const cacheManager = require('../utils/cacheManager');
 const { uploadToMediaServer } = require('../services/mediaStorageService');
 
@@ -67,7 +67,7 @@ class ProductController {
     try {
       const product = await productService.createProduct(req.body);
       invalidateProductCaches();
-      generateSitemap().catch(err => console.error("Sitemap update error:", err));
+      scheduleSitemapUpdate();
       return res.status(201).json({
         success: true,
         message: 'Product successfully initialized in vault',
@@ -83,7 +83,7 @@ class ProductController {
     try {
       const product = await productService.updateProduct(req.params.id, req.body);
       invalidateProductCaches();
-      generateSitemap().catch(err => console.error("Sitemap update error:", err));
+      scheduleSitemapUpdate();
       return res.status(200).json({
         success: true,
         message: 'Product successfully updated in vault',
@@ -151,7 +151,7 @@ class ProductController {
     try {
       const product = await productService.deleteProduct(req.params.id);
       invalidateProductCaches();
-      generateSitemap().catch(err => console.error("Sitemap update error:", err));
+      scheduleSitemapUpdate();
       return res.status(200).json({
         success: true,
         message: 'Product successfully deleted from vault',
@@ -171,7 +171,7 @@ class ProductController {
       }
       const result = await productService.deleteMultipleProducts(ids);
       invalidateProductCaches();
-      generateSitemap().catch(err => console.error("Sitemap update error:", err));
+      scheduleSitemapUpdate();
       return res.status(200).json({
         success: true,
         message: `${result.deletedCount || 0} product(s) successfully deleted from vault`,

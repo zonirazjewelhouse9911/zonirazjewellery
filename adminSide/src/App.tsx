@@ -157,10 +157,10 @@ function App() {
   };
 
   useEffect(() => {
-    if (adminToken && activeMenu === 'products' && !isEditing) {
+    if (adminToken && activeMenu === 'products' && !isEditing && products.length === 0) {
       fetchProducts();
     }
-  }, [adminToken, activeMenu, isEditing]);
+  }, [adminToken, activeMenu, isEditing, products.length]);
 
   // If not authenticated, render Admin Login screen
   if (!adminToken) {
@@ -512,7 +512,13 @@ function App() {
               onSaveSuccess={(product) => {
                 alert(`Masterpiece successfully preserved with ID: ${product._id || product.product_id}`);
                 invalidateCache('/api/admin/products');
-                fetchProducts(true);
+                setProducts(prev => {
+                  const savedId = String(product._id || product.product_id);
+                  const exists = prev.some(p => String(p._id || p.product_id) === savedId);
+                  return exists
+                    ? prev.map(p => (String(p._id || p.product_id) === savedId ? product : p))
+                    : [product, ...prev];
+                });
                 handleBackToList();
               }}
             />

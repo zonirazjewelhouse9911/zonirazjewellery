@@ -83,7 +83,14 @@ const formatDate = (dateStr) => {
   return d.toISOString().split('T')[0];
 };
 
+let inFlightSitemap = null;
+let sitemapDebounceTimer = null;
+
 async function generateSitemap() {
+  if (inFlightSitemap) {
+    return inFlightSitemap;
+  }
+  inFlightSitemap = (async () => {
   try {
     const baseDomain = "https://zoniraz.com";
     const today = new Date().toISOString().split('T')[0];
@@ -261,7 +268,28 @@ async function generateSitemap() {
   } catch (err) {
     console.error("[Sitemap Generator] Generation error:", err);
     throw err;
+  } finally {
+    inFlightSitemap = null;
+  }
+  })();
+  return inFlightSitemap;
+}
+
+/**
+ * Debounced background sitemap refresh so consecutive product/catalog saves
+ * coalesce into a single DB query + disk write cycle instead of hammering Hostinger.
+ */
+function scheduleSitemapUpdate(delayMs = 30000) {
+  if (sitemapDebounceTimer) {
+    clearTimeout(sitemapDebounceTimer);
+  }
+  sitemapDebounceTimer = setTimeout(() => {
+    sitemapDebounceTimer = null;
+    generateSitemap().catch(err => console.error("Sitemap update error:", err));
+  }, delayMs);
+  if (typeof sitemapDebounceTimer.unref === 'function') {
+    sitemapDebounceTimer.unref();
   }
 }
 
-module.exports = { generateSitemap };
+module.exports = { generateSitemap, scheduleSitemapUpdate };

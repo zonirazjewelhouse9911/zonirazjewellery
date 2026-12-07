@@ -320,6 +320,8 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
 
   const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
+  const [uploadingByMetal, setUploadingByMetal] = useState<Record<string, boolean>>({});
+  const isUploadingImages = Object.values(uploadingByMetal).some(Boolean);
   const [activeTab, setActiveTab] = useState('basic');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -838,6 +840,10 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
   };
 
   const handleSave = async () => {
+    if (isUploadingImages) {
+      setError('Please wait for all product images to finish uploading before saving.');
+      return;
+    }
     setSaving(true);
     setError('');
     setSuccess('');
@@ -1207,11 +1213,11 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
           )}
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || isUploadingImages}
             className="flex items-center space-x-3 px-10 py-4 bg-[#5d463c] hover:bg-[#4c3931] text-[#efe7e5] rounded-2xl font-bold text-[12px] uppercase tracking-[0.3em] transition-all duration-500 shadow-md disabled:opacity-50"
           >
-            {saving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
-            <span>{isNew ? 'Initialize' : 'Preserve'}</span>
+            {saving || isUploadingImages ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
+            <span>{isUploadingImages ? 'Uploading...' : (isNew ? 'Initialize' : 'Preserve')}</span>
           </button>
         </div>
       </div>
@@ -1807,14 +1813,17 @@ export default function ProductEditor({ productId, onBack, onSaveSuccess }: Prod
                       <h3 className="text-md font-serif font-bold text-brand-gold uppercase tracking-wider">{metalName} Assets</h3>
                       <AdminImageUploader
                         images={metalImages}
+                        onUploadingChange={(isUp) => {
+                          setUploadingByMetal(prev => ({ ...prev, [metalId]: isUp }));
+                        }}
                         onChange={(newImages) => {
-                          setFormData({
-                            ...formData,
+                          setFormData(prev => ({
+                            ...prev,
                             gallery: {
-                              ...formData.gallery,
+                              ...prev.gallery,
                               [metalId]: newImages
                             }
-                          });
+                          }));
                         }}
                         category={formData.category_id || 'products'}
                       />

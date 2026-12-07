@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Upload, Loader2, MoveUp, MoveDown, Trash2 } from 'lucide-react';
 import { resolveProductImage } from '../../lib/imageResolver';
 
@@ -6,63 +6,148 @@ interface AdminImageUploaderProps {
   images: string[];
   onChange: (images: string[]) => void;
   category: string;
+  onUploadingChange?: (uploading: boolean) => void;
 }
 
-export default function AdminImageUploader({ images = [], onChange, category }: AdminImageUploaderProps) {
+const MAX_FILES_PER_BATCH = 3;
+const MAX_BATCH_BYTES = 8 * 1024 * 1024;
+const RETRY_DELAYS_MS = [1200, 2800];
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function uploadFilesRequest(batch: File[], category: string): Promise<string[]> {
+  const formData = new FormData();
+  batch.forEach(file => formData.append('file', file));
+  formData.append('category', category);
+  formData.append('type', 'product');
+
+  const res = await fetch('/api/upload', {
+    method: 'POST',
+    body: formData
+  });
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  if (!data?.success || !Array.isArray(data.data)) {
+    throw new Error(data?.error || 'Invalid upload response');
+  }
+
+  return data.data
+    .map((item: any) => item?.url)
+    .filter((u: any): u is string => typeof u === 'string' && u.length > 0);
+}
+
+async function uploadWithRetry(batch: File[], category: string): Promise<string[]> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return await uploadFilesRequest(batch, category);
+    } catch (err) {
+      lastError = err;
+      if (attempt < RETRY_DELAYS_MS.length) {
+        await wait(RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  }
+  throw lastError;
+}
+
+function buildFileBatches(files: File[]): File[][] {
+  const batches: File[][] = [];
+  let current: File[] = [];
+  let currentBytes = 0;
+
+  for (const file of files) {
+    const exceedsCount = current.length >= MAX_FILES_PER_BATCH;
+    const exceedsSize = current.length > 0 && currentBytes + file.size > MAX_BATCH_BYTES;
+    if (exceedsCount || exceedsSize) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(file);
+    currentBytes += file.size;
+  }
+
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
+}
+
+export default function AdminImageUploader({ images = [], onChange, category, onUploadingChange }: AdminImageUploaderProps) {
   const [uploading, setUploading] = useState(false);
+  const [progressText, setProgressText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imagesRef = useRef<string[]>(images);
+
+  useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
+
+  const appendUrls = (urls: string[]) => {
+    if (urls.length === 0) return;
+    const next = [...imagesRef.current, ...urls];
+    imagesRef.current = next;
+    onChange(next);
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
-    
+
     if (!category) {
       alert('Please set a category for the product before uploading images.');
       return;
     }
 
     const files = Array.from(e.target.files);
+    const batches = buildFileBatches(files);
     setUploading(true);
-    const newUrls: string[] = [];
-    let uploadFailures = 0;
+    onUploadingChange?.(true);
+    setProgressText(`0/${files.length}`);
+
+    let uploadedCount = 0;
+    const failedNames: string[] = [];
 
     try {
-      // Upload files individually to avoid hitting Hostinger request payload limits
-      for (const file of files) {
+      for (const batch of batches) {
         try {
-          const formData = new FormData();
-          formData.append('file', file);
-          formData.append('category', category);
-          formData.append('type', 'product');
-
-          const res = await fetch('/api/upload', {
-            method: 'POST',
-            body: formData
-          });
-          const data = await res.json();
-          
-          if (data.success && Array.isArray(data.data)) {
-            data.data.forEach((item: any) => {
-              if (item && item.url) newUrls.push(item.url);
-            });
-          } else {
-            uploadFailures++;
-            console.error('Failed to upload file:', file.name, data.error);
+          const urls = await uploadWithRetry(batch, category);
+          appendUrls(urls);
+          uploadedCount += urls.length;
+          if (urls.length < batch.length) {
+            failedNames.push(...batch.slice(urls.length).map(f => f.name));
           }
-        } catch (fileErr) {
-          uploadFailures++;
-          console.error('Network error uploading file:', file.name, fileErr);
+          setProgressText(`${uploadedCount}/${files.length}`);
+        } catch (batchErr) {
+          // If a multi-file batch still failed after retries, isolate individual files cleanly
+          if (batch.length > 1) {
+            for (const singleFile of batch) {
+              try {
+                const urls = await uploadWithRetry([singleFile], category);
+                appendUrls(urls);
+                uploadedCount += urls.length;
+                setProgressText(`${uploadedCount}/${files.length}`);
+              } catch (singleErr) {
+                failedNames.push(singleFile.name);
+                console.error('Failed to upload file after retries:', singleFile.name, singleErr);
+              }
+            }
+          } else {
+            failedNames.push(batch[0].name);
+            console.error('Failed to upload file after retries:', batch[0].name, batchErr);
+          }
         }
       }
 
-      if (newUrls.length > 0) {
-        onChange([...images, ...newUrls]);
-      }
-
-      if (uploadFailures > 0) {
-        if (newUrls.length === 0) {
-          alert('Upload failed. Please check your network connection or try smaller images.');
+      if (failedNames.length > 0) {
+        if (uploadedCount === 0) {
+          alert(`Upload failed for: ${failedNames.join(', ')}. Please try again in a few seconds.`);
         } else {
-          alert(`Uploaded ${newUrls.length} image(s). ${uploadFailures} image(s) encountered an issue.`);
+          alert(`Uploaded ${uploadedCount} image(s), but ${failedNames.length} failed (${failedNames.join(', ')}). Please re-upload the missing image.`);
         }
       }
     } catch (error) {
@@ -70,6 +155,8 @@ export default function AdminImageUploader({ images = [], onChange, category }: 
       alert('Upload failed. Please try again.');
     } finally {
       setUploading(false);
+      setProgressText('');
+      onUploadingChange?.(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -124,7 +211,7 @@ export default function AdminImageUploader({ images = [], onChange, category }: 
             className="text-[10px] font-bold bg-[#5d463c] hover:bg-[#4c3931] text-[#efe7e5] py-2 px-4 rounded-full uppercase tracking-widest flex items-center space-x-2 transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
           >
             {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-            <span>Upload Images</span>
+            <span>{uploading ? `Uploading ${progressText}` : 'Upload Images'}</span>
           </button>
         </div>
       </div>
