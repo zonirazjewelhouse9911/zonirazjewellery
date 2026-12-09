@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Upload, Loader2, MoveUp, MoveDown, Trash2 } from 'lucide-react';
+import { Upload, Loader2, MoveUp, MoveDown, Trash2, RefreshCw } from 'lucide-react';
 import { resolveProductImage } from '../../lib/imageResolver';
 
 interface AdminImageUploaderProps {
@@ -9,11 +9,141 @@ interface AdminImageUploaderProps {
   onUploadingChange?: (uploading: boolean) => void;
 }
 
-const MAX_FILES_PER_BATCH = 3;
-const MAX_BATCH_BYTES = 8 * 1024 * 1024;
-const RETRY_DELAYS_MS = [1200, 2800];
+const MAX_FILES_PER_BATCH = 2;
+const MAX_BATCH_BYTES = 6 * 1024 * 1024;
+const BATCH_PACING_MS = 350;
+const RETRY_DELAYS_MS = [1500, 3500, 6000];
+const MAX_IMAGE_DIMENSION = 1800;
+const WEBP_QUALITY = 0.9;
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Validates that a selected image decodes cleanly in the browser and converts
+ * heavy PNG/JPG assets into high-resolution WebP to prevent proxy/VPS saturation.
+ */
+async function optimizeImageForUpload(file: File): Promise<File> {
+  if (!file.type.startsWith('image/')) {
+    return file;
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error(`Unable to decode image: ${file.name}`));
+      image.src = objectUrl;
+    });
+
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) {
+      throw new Error(`Invalid image dimensions: ${file.name}`);
+    }
+
+    // Already small WebP within dimension budget -> keep untouched
+    if (file.type === 'image/webp' && file.size <= 500 * 1024 && Math.max(width, height) <= MAX_IMAGE_DIMENSION) {
+      return file;
+    }
+
+    const scale = Math.max(width, height) > MAX_IMAGE_DIMENSION
+      ? MAX_IMAGE_DIMENSION / Math.max(width, height)
+      : 1;
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const webpBlob = await new Promise<Blob | null>(resolve =>
+      canvas.toBlob(resolve, 'image/webp', WEBP_QUALITY)
+    );
+
+    if (webpBlob && webpBlob.size > 0 && (webpBlob.size < file.size || scale < 1)) {
+      const baseName = file.name.replace(/\.[^/.]+$/, '');
+      return new File([webpBlob], `${baseName}.webp`, { type: 'image/webp' });
+    }
+
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function appendCacheBust(url: string, attempt: number): string {
+  if (attempt <= 0 || !url || url.startsWith('data:') || url.startsWith('blob:')) {
+    return url;
+  }
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_retry=${attempt}&_t=${Date.now()}`;
+}
+
+function ResilientPreviewImage({ src, alt }: { src: string; alt: string }) {
+  const resolvedBase = resolveProductImage(src);
+  const [attempt, setAttempt] = useState(0);
+  const [displaySrc, setDisplaySrc] = useState(resolvedBase);
+  const [failed, setFailed] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setAttempt(0);
+    setFailed(false);
+    setDisplaySrc(resolvedBase);
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, [resolvedBase]);
+
+  const handleError = () => {
+    if (attempt < 3) {
+      const nextAttempt = attempt + 1;
+      const delay = nextAttempt === 1 ? 800 : nextAttempt === 2 ? 2000 : 4000;
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        setAttempt(nextAttempt);
+        setDisplaySrc(appendCacheBust(resolvedBase, nextAttempt));
+      }, delay);
+    } else {
+      setFailed(true);
+    }
+  };
+
+  const handleManualReload = () => {
+    setFailed(false);
+    const nextAttempt = attempt + 1;
+    setAttempt(nextAttempt);
+    setDisplaySrc(appendCacheBust(resolvedBase, nextAttempt));
+  };
+
+  if (failed) {
+    return (
+      <button
+        type="button"
+        onClick={handleManualReload}
+        title="Click to reload image"
+        className="w-full h-full flex flex-col items-center justify-center gap-1 text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 hover:bg-amber-100 transition-colors cursor-pointer"
+      >
+        <RefreshCw size={14} />
+        <span>Reload</span>
+      </button>
+    );
+  }
+
+  return (
+    <img
+      src={displaySrc}
+      onError={handleError}
+      className="w-full h-full object-contain p-1 transition-transform duration-500 group-hover:scale-125"
+      alt={alt}
+    />
+  );
+}
 
 async function uploadFilesRequest(batch: File[], category: string): Promise<string[]> {
   const formData = new FormData();
@@ -103,17 +233,33 @@ export default function AdminImageUploader({ images = [], onChange, category, on
       return;
     }
 
-    const files = Array.from(e.target.files);
-    const batches = buildFileBatches(files);
+    const rawFiles = Array.from(e.target.files);
     setUploading(true);
     onUploadingChange?.(true);
-    setProgressText(`0/${files.length}`);
+    setProgressText(`0/${rawFiles.length}`);
 
-    let uploadedCount = 0;
+    const optimizedFiles: File[] = [];
     const failedNames: string[] = [];
 
     try {
-      for (const batch of batches) {
+      for (const rawFile of rawFiles) {
+        try {
+          const optimized = await optimizeImageForUpload(rawFile);
+          optimizedFiles.push(optimized);
+        } catch (decodeErr) {
+          failedNames.push(rawFile.name);
+          console.error('Image validation/optimization failed:', rawFile.name, decodeErr);
+        }
+      }
+
+      const batches = buildFileBatches(optimizedFiles);
+      let uploadedCount = 0;
+
+      for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+        const batch = batches[bIdx];
+        if (bIdx > 0) {
+          await wait(BATCH_PACING_MS);
+        }
         try {
           const urls = await uploadWithRetry(batch, category);
           appendUrls(urls);
@@ -121,7 +267,7 @@ export default function AdminImageUploader({ images = [], onChange, category, on
           if (urls.length < batch.length) {
             failedNames.push(...batch.slice(urls.length).map(f => f.name));
           }
-          setProgressText(`${uploadedCount}/${files.length}`);
+          setProgressText(`${uploadedCount}/${rawFiles.length}`);
         } catch (batchErr) {
           // If a multi-file batch still failed after retries, isolate individual files cleanly
           if (batch.length > 1) {
@@ -130,7 +276,7 @@ export default function AdminImageUploader({ images = [], onChange, category, on
                 const urls = await uploadWithRetry([singleFile], category);
                 appendUrls(urls);
                 uploadedCount += urls.length;
-                setProgressText(`${uploadedCount}/${files.length}`);
+                setProgressText(`${uploadedCount}/${rawFiles.length}`);
               } catch (singleErr) {
                 failedNames.push(singleFile.name);
                 console.error('Failed to upload file after retries:', singleFile.name, singleErr);
@@ -231,11 +377,7 @@ export default function AdminImageUploader({ images = [], onChange, category, on
           {images.map((img: string, idx: number) => (
             <div key={idx} className="flex items-center space-x-4 p-4 bg-slate-50 dark:bg-white/5 rounded-2xl group border border-brand-text/10 hover:border-[#5d463c]/20 transition-all shadow-sm">
               <div className="w-24 h-24 rounded-2xl bg-white flex items-center justify-center overflow-hidden border border-slate-200 shrink-0 shadow-inner">
-                <img 
-                  src={resolveProductImage(img)} 
-                  className="w-full h-full object-contain p-1 transition-transform duration-500 group-hover:scale-125" 
-                  alt="Product" 
-                />
+                <ResilientPreviewImage src={img} alt="Product" />
               </div>
               
               <div className="flex-1 overflow-hidden">
