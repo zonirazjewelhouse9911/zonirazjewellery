@@ -1,3 +1,9 @@
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /admin-call
+
 User-agent: *
 Allow: /
 Disallow: /api/
